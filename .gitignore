@@ -1,0 +1,45 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Database & runtime data
+*.db
+*.sqlite
+*.sqlite3
+*.log
+mosquitto/data/
+mosquitto/log/
+
+# Secrets & local device configs (NEVER commit private keys or Wi-Fi credentials)
+.env
+.env.*
+!.env.example
+secrets.h
+**/include/secrets.h
+**/*.key
+**/*private*.pem
+**/*priv*.pem
+
+# Firmware build artifacts (PlatformIO / Arduino)
+.pio/
+.vscode/.browse.c_cpp.db*
+build/
+
+# Node / Hardhat (already ignored inside blockchain/.gitignore as well)
+node_modules/
+blockchain/artifacts/
+blockchain/cache/
+blockchain/dist/
+blockchain/types/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Nota: la cartella MaterialeDocente/ (~250 MB di PDF) resta tracciata solo se la togliete dal commento qui sotto;
+# se preferite non caricare le slide su GitHub, decommentate la riga seguente:
+MaterialeDocente/
