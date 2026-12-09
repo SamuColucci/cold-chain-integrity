@@ -66,31 +66,91 @@ Il formato si definisce **man mano**, insieme alle versioni della roadmap (sezio
 
 - **Serializzazione: JSON.** È leggibile con `mosquitto_sub`, semplice da produrre sull'ESP32 e da leggere in Python.
 - **Campo `v`** (versione del formato) in ogni messaggio, così il gateway sa quali campi aspettarsi mentre il progetto evolve.
+- **Algoritmo di firma:** ECDSA P-256 su SHA-256 del payload.
 
-### Formato di partenza (v0)
+| Decisione | Versione | Scelta | Motivo |
+|---|---|---|---|
+| Rappresentazione della temperatura | v1 | float con 2 decimali fissi (`-18.50`, `%.2f` sul firmware) | leggibile; con la busta esterna la formattazione non incide sulla firma |
+| Dove mettere la firma | v1 | busta esterna `{"p":"<payload>","sig":"..."}` | si firmano i byte di `p` così come arrivano, senza ricostruire il JSON |
+| Codifica della firma | v1 | DER in base64 | mbedTLS lo produce e `cryptography` lo accetta senza conversioni |
+| Formato di `ts` | v2 | Unix time in secondi | NTP con `configTime()` |
+| Lunghezza e codifica del `nonce` | v2 | 8 byte in hex (16 caratteri), da `esp_random()` | 64 bit bastano (`ts` e `seq` coprono già il replay); hex è semplice in C e leggibile nei log |
+| Persistenza di `seq` | v2 | NVS (`Preferences`) | in RAM ripartirebbe da 0 a ogni riavvio e il gateway rifiuterebbe il nodo |
 
 **Topic:** `coldchain/<node_id>/measure`
 
+> Gli esempi sono formattati su più righe per leggibilità. **Sulla rete il messaggio viaggia compatto, su una riga sola e senza spazi**: la firma è calcolata su quei byte esatti, quindi il firmware non deve aggiungere spazi o a capo.
+
+### v0: formato di partenza
+
 ```json
-{"v":0,"node":"esp32-01","temp":-18.50}
+{
+  "v": 0,
+  "node": "esp32-01",
+  "temp": -18.50
+}
 ```
 
-### Da decidere man mano
+### v1: firma
 
-| Decisione | Quando | Opzioni | Consiglio |
-|---|---|---|---|
-| Rappresentazione della temperatura | v1 | float (`-18.50`) / intero in centesimi (`-1850`) | intero: evita differenze di formattazione tra C e Python |
-| Dove mettere la firma | v1 | busta esterna `{"p":"<payload>","sig":"..."}` / campo `sig` dentro il JSON | busta esterna: si firmano i byte di `p` così come arrivano, senza ricostruire il JSON |
-| Codifica della firma | v1 | DER in base64 / `r‖s` (64 byte) in base64 o hex | DER: mbedTLS lo produce e `cryptography` lo accetta senza conversioni |
-| Formato di `ts` | v2 | Unix time in secondi / millisecondi | secondi (NTP con `configTime()`) |
-| Lunghezza e codifica del `nonce` | v2 | 8 / 16 byte, hex / base64 | 8 byte in hex da `esp_random()` |
-| Persistenza di `seq` | v2 | in RAM (riparte da 0 a ogni riavvio) / in NVS | NVS (`Preferences`): altrimenti dopo un riavvio il gateway rifiuta il nodo |
+Busta:
 
-Algoritmo di firma (già previsto dall'idea): ECDSA P-256 su SHA-256 del payload.
+```json
+{
+  "p": "<payload v1 come stringa>",
+  "sig": "MEUCIQ..."
+}
+```
+
+Contenuto di `p`:
+
+```json
+{
+  "v": 1,
+  "node": "esp32-01",
+  "temp": -18.50
+}
+```
+
+### v2: freschezza
+
+Busta:
+
+```json
+{
+  "p": "<payload v2 come stringa>",
+  "sig": "MEUCIQ..."
+}
+```
+
+Contenuto di `p`:
+
+```json
+{
+  "v": 2,
+  "node": "esp32-01",
+  "temp": -18.50,
+  "ts": 1765280000,
+  "seq": 42,
+  "nonce": "a3f19c0b7e2d4815"
+}
+```
+
+Messaggio v2 completo, come passa davvero sulla rete:
+
+```json
+{"p":"{\"v\":2,\"node\":\"esp32-01\",\"temp\":-18.50,\"ts\":1765280000,\"seq\":42,\"nonce\":\"a3f19c0b7e2d4815\"}","sig":"MEUCIQ..."}
+```
+
+**Come si usa la busta:**
+- `p` è una **stringa** JSON: dentro la busta le virgolette del payload diventano `\"`.
+- **ESP32:** costruisce il payload → firma quei byte → li inserisce in `p` sostituendo ogni `"` con `\"` (il payload non contiene altri caratteri da gestire).
+- **Gateway:** `p = json.loads(msg)["p"].encode()` → verifica la firma su `p` → solo dopo `json.loads(p)` per leggere i campi.
+- `sig` è la firma DER in base64. Il `nonce` del messaggio **non** è il `k` della firma ECDSA (vedi sezione 1, punto 5).
+- `esp_random()` è davvero casuale solo con Wi-Fi/BT attivi: generate il nonce dopo la connessione.
 
 ### Come fissare ogni decisione
 
-1. Aggiornate questa sezione: spostate la riga da "Da decidere" a "Deciso", aggiungete un esempio di messaggio completo e incrementate `v`.
 2. Da v1 in poi tenete nella repo un **vettore di test** (chiave di test + payload + firma attesa). A lo usa per controllare il firmware, B il gateway: se entrambi lo passano, il formato è davvero condiviso.
 
 > ⚠️ Con la firma il messaggio si avvicina ai 256 byte (o li supera), il limite di default di PubSubClient: nello sketch serve `client.setBufferSize(512)`, altrimenti `publish()` fallisce senza errori.
