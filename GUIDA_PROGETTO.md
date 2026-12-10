@@ -54,7 +54,7 @@ I due attacchi sono **concreti e facili da dimostrare** dal vivo (basta uno scri
                                                                └────────────────────────────┘
 ```
 
-Se avete **un solo ESP32**, gli altri nodi si possono simulare in Python, ognuno con una propria coppia di chiavi. La pipeline non cambia.
+Ci sono **due ESP32 con DS18B20** (`esp32-01`, `esp32-02`). Altri nodi si possono simulare in Python, ognuno con una propria coppia di chiavi. La pipeline non cambia.
 
 ---
 
@@ -174,7 +174,7 @@ Messaggio v2 completo, come passa davvero sulla rete:
 | `storage/` | salvataggio delle misure accettate e di quelle rifiutate (con il motivo, utile per la demo). SQLite all'inizio, InfluxDB in seguito: vedi 4.6 |
 | `merkle.py` | costruzione dell'albero e generazione/verifica delle proof (scritto da voi, è parte del contenuto didattico) |
 | `anchor.py` | ogni N misure o T minuti: calcolo della root → `anchor()` sul contratto (web3.py) |
-| `verify_proof.py` | CLI/endpoint Flask: data una misura, ricostruisce la proof e la confronta con la root on-chain |
+| `tools/verify_proof.py` | (fuori da `gateway/`) CLI/endpoint Flask: data una misura, ricostruisce la proof e la confronta con la root on-chain. Legge il DB solo tramite `Storage.get_measure()` / `get_batch_leaves()` |
 
 **Ordine dei controlli:** parsing → nodo noto → **firma** → coerenza topic/nodo → **timestamp** → **seq** → salvataggio. La firma va verificata *prima* di aggiornare `last_seq`, altrimenti un attaccante può far avanzare il contatore con messaggi falsi e bloccare il nodo legittimo.
 
@@ -268,7 +268,7 @@ Si parte da una base **volutamente insicura** e si aggiunge una difesa per volta
 | **v3: Merkle + blockchain** | `merkle.py`, contratto `MeasurementAnchor`, ancoraggio a batch, `verify_proof.py` | manomissione del DB **rilevata** |
 | **v4: hardening (facoltativo)** | autenticazione/TLS su Mosquitto, firma RFC 6979, allarme sui buchi di `seq`, flash encryption, InfluxDB + Grafana (sezione 4.6) | a scelta, in base al tempo |
 
-Prima di v0: spostare SSID e password Wi-Fi da `provarete.ino` a `secrets.h` (sono già committate, conviene cambiare la password dell'hotspot). Le dipendenze Python (`cryptography`, `web3`) si aggiungono a `requirements.txt` quando servono.
+Prima di v0: SSID e password Wi-Fi sono stati spostati da `provarete.ino` a `secrets.h` (modello in `secrets.h.example`). Restano però in chiaro nello storico di git (commit iniziale). Il piano operativo della v0 è in `PIANO_V0.md`. Le dipendenze Python (`cryptography`, `web3`) si aggiungono a `requirements.txt` quando servono.
 
 ### Vulnerabilità note (per le slide finali)
 

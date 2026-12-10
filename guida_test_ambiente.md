@@ -86,9 +86,11 @@ Se l'ESP32 non riesce a raggiungere la porta `1883` (`rc=-2` in `PubSubClient`),
 
 ### 3.3 Configura e carica lo sketch sull'ESP32
 
-Imposta nello sketch:
-* `ssid` e `password` della rete Wi-Fi.
-* `mqtt_server` con l'**IPv4 del PC host** (es. `"<IP_DEL_TUO_PC>"`) e porta `1883`.
+Copia `provarete/secrets.h.example` in `provarete/secrets.h` (escluso da git) e imposta:
+* `WIFI_SSID` e `WIFI_PASSWORD` della rete Wi-Fi.
+* `MQTT_HOST` con l'**IPv4 del PC host** (es. `"<IP_DEL_TUO_PC>"`) e `MQTT_PORT` a `1883`.
+
+Nello sketch restano solo i topic:
 * Topic di pubblicazione (es. `catena-freddo/cella1/temperatura`) e topic di sottoscrizione (es. `test/catena-freddo`).
 
 Carica il codice sulla scheda e apri il **Monitor seriale** a `115200` baud.

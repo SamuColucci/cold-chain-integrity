@@ -1,0 +1,8 @@
+{
+  "include": ["gateway", "attacks", "tools"],
+  "exclude": ["venv", "blockchain/node_modules", "**/__pycache__"],
+  "venvPath": ".",
+  "venv": "venv",
+  "extraPaths": ["."],
+  "pythonVersion": "3.11"
+}

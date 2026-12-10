@@ -1,13 +1,14 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 
-// 1. Credenziali Wi-Fi (stessa rete del PC con Docker Desktop)
-const char* ssid = "HotspotSamu";
-const char* password = "12345678";
+// 1-2. Credenziali Wi-Fi e indirizzo del broker: stanno in secrets.h (escluso da git).
+//      Copiare secrets.h.example in secrets.h e compilarlo.
+#include "secrets.h"
 
-// 2. Indirizzo IPv4 del tuo PC (ricavato con `ipconfig` in PowerShell)
-const char* mqtt_server = "10.169.254.79";
-const int mqtt_port = 1883;
+const char* ssid = WIFI_SSID;
+const char* password = WIFI_PASSWORD;
+const char* mqtt_server = MQTT_HOST;
+const int mqtt_port = MQTT_PORT;
 
 // 3. Topic MQTT
 const char* topic_pub = "catena-freddo/cella1/temperatura";
