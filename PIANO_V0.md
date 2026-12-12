@@ -130,7 +130,7 @@ python -c "import sqlite3; c=sqlite3.connect('gateway/coldchain.db'); [print(r) 
 - [ ] Screenshot o log di entrambi salvati in `docs/demo/v0/`, per le slide
 
 ### Regole del codice
-- [ ] Nessun SQL fuori da `sqlite_store.py`: `git grep -n -i "select\|insert\|create table" -- gateway` trova solo quel file
+- [ ] Nessun SQL fuori da `sqlite_store.py`: `git grep -n -i -E "insert into|select .* from|create table" -- gateway` trova solo quel file (il pattern largo `select\|insert` dava falsi positivi come `sys.path.insert` e `_insert_measure`)
 - [ ] Review incrociata: A approva la PR di B e viceversa
 - [ ] Merge su `main` e tag `v0`
 

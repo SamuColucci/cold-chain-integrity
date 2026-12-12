@@ -132,22 +132,27 @@ def on_message(client: mqtt.Client, userdata: Storage, msg: mqtt.MQTTMessage) ->
     payload = bytes(msg.payload)  # byte esatti ricevuti, salvati così come sono
 
     # Qualsiasi eccezione uscita da qui fermerebbe loop_forever(): si catturano tutte.
+    # Anche msg.topic sta dentro il try: paho lo decodifica in UTF-8 a ogni accesso
+    # e un topic non valido solleverebbe UnicodeDecodeError (Mosquitto oggi li blocca,
+    # ma il listener non deve dipendere dal broker per non andare in crash).
     try:
+        topic = msg.topic
         try:
             node, temp = parse_v0(payload)
         except MalformedMessage as e:
-            rid = storage.save_rejected(topic=msg.topic, reason=Reason.MALFORMED,
+            rid = storage.save_rejected(topic=topic, reason=Reason.MALFORMED,
                                         raw=payload, received_at=received_at)
             # repr() e troncamento: un payload con "\n" non può creare righe di log false.
             log.info("REJECTED %s topic=%r id=%d (%s) raw=%r", Reason.MALFORMED.value,
-                     msg.topic, rid, e, payload[:LOG_RAW_CHARS])
+                     topic, rid, e, payload[:LOG_RAW_CHARS])
             return
 
         # v0: il node del topic NON viene confrontato con quello del payload (arriva in v1).
         mid = storage.save_measure(node=node, temp=temp, p=payload, received_at=received_at)
         log.info("ACCEPTED %r temp=%.2f id=%d", node, temp, mid)
     except Exception:
-        log.exception("errore inatteso gestendo un messaggio su %r", msg.topic)
+        # Qui non si rilegge msg.topic: potrebbe essere proprio lui la causa dell'errore.
+        log.exception("errore inatteso gestendo un messaggio")
 
 
 # ---------------------------------------------------------------------------

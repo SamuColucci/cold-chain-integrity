@@ -5,12 +5,12 @@ La spiegazione segue **l'ordine in cui il codice viene eseguito**: avvio, arrivo
 ## Indice
 - [L'idea di fondo: il gateway è il "cancello"](#lidea-di-fondo-il-gateway-è-il-cancello)
 - [Fase 1: l'avvio del file](#fase-1-lavvio-del-file-righe-140)
-- [Fase 2: `main()`, la preparazione](#fase-2-main-la-preparazione-righe-157172)
-- [Fase 3: connessione e loop](#fase-3-connessione-e-loop-righe-174180)
+- [Fase 2: `main()`, la preparazione](#fase-2-main-la-preparazione-righe-162177)
+- [Fase 3: connessione e loop](#fase-3-connessione-e-loop-righe-179185)
 - [Fase 4: `on_connect` e `on_disconnect`](#fase-4-on_connect-e-on_disconnect-righe-110126)
-- [Fase 5: `on_message`, arriva un messaggio](#fase-5-on_message-arriva-un-messaggio-righe-129150)
+- [Fase 5: `on_message`, arriva un messaggio](#fase-5-on_message-arriva-un-messaggio-righe-129155)
 - [Fase 6: `parse_v0`, la validazione](#fase-6-parse_v0-la-validazione-righe-76103)
-- [Fase 7: la chiusura](#fase-7-la-chiusura-righe-181185)
+- [Fase 7: la chiusura](#fase-7-la-chiusura-righe-186190)
 - [Riassunto: il percorso di un messaggio](#riassunto-il-percorso-di-un-messaggio)
 - [Cosa cambierà nelle versioni successive](#cosa-cambierà-nelle-versioni-successive)
 
@@ -63,25 +63,25 @@ MAX_PAYLOAD_BYTES = 1024
 
 ---
 
-## Fase 2: `main()`, la preparazione (righe 157–172)
+## Fase 2: `main()`, la preparazione (righe 162–177)
 
-### Perché `if __name__ == "__main__": main()` (riga 188)
+### Perché `if __name__ == "__main__": main()` (riga 193)
 `main()` parte **solo se il file viene lanciato**, non se viene importato. Così si può fare `from gateway.listener import parse_v0` per provare il parsing senza avviare MQTT.
 
-### Logging (righe 158–160)
+### Logging (righe 163–165)
 Imposta il formato `13:15:44 INFO    ACCEPTED ...`. `%(levelname)-7s` allinea il livello su 7 caratteri, così le colonne restano in fila.
 
-### Configurazione da variabili d'ambiente (righe 162–163)
+### Configurazione da variabili d'ambiente (righe 167–168)
 ```python
 host = os.environ.get("MQTT_HOST", "localhost")
 port = int(os.environ.get("MQTT_PORT", "1883"))
 ```
 Il default va bene per lo sviluppo. Se un giorno il gateway girasse in un container o su un altro PC, basta impostare la variabile, senza toccare il codice. In v4, con TLS, la porta diventerà 8883.
 
-### Lo storage (riga 165)
+### Lo storage (riga 170)
 `get_storage()` restituisce il backend scelto (oggi SQLite). Il listener non sa che c'è SQLite sotto: conosce solo i metodi `save_measure` e `save_rejected` dell'interfaccia `Storage`.
 
-### Il client MQTT (righe 166–167)
+### Il client MQTT (righe 171–172)
 ```python
 client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
                      client_id=f"coldchain-gateway-{os.getpid()}")
@@ -89,10 +89,10 @@ client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
 - **`VERSION2`** dice a paho che usiamo le firme delle callback della 2.x. Senza questo parametro paho dà errore o avvisi.
 - **`client_id`**: ogni client collegato a un broker ha un identificativo. **Se due client si collegano con lo stesso id, il broker butta fuori il primo.** Aggiungere il PID (il numero del processo) rende l'id unico anche se per errore lanci due listener, e lo rende riconoscibile nei log di Mosquitto.
 
-### Passare lo storage alle callback (riga 168)
+### Passare lo storage alle callback (riga 173)
 `client.user_data_set(storage)`: tutto ciò che si passa qui, paho lo consegna a **ogni callback** come parametro `userdata`. È il modo previsto da paho per dare alle callback le risorse che servono, senza ricorrere a una variabile globale.
 
-### Registrare le callback (righe 169–171)
+### Registrare le callback (righe 174–176)
 ```python
 client.on_connect = on_connect
 client.on_disconnect = on_disconnect
@@ -100,12 +100,12 @@ client.on_message = on_message
 ```
 Non chiamiamo noi queste funzioni: le **consegniamo a paho**, che le chiamerà al momento giusto. Per esempio `on_message` viene chiamata a ogni messaggio ricevuto.
 
-### Backoff di riconnessione (riga 172)
+### Backoff di riconnessione (riga 177)
 `reconnect_delay_set(min_delay=1, max_delay=30)`: se la connessione cade, paho riprova dopo 1 s. Se fallisce ancora aspetta 2 s, poi 4, poi 8... fino a un massimo di 30. Così un broker spento non viene bombardato di tentativi.
 
 ---
 
-## Fase 3: connessione e loop (righe 174–180)
+## Fase 3: connessione e loop (righe 179–185)
 
 ```python
 client.connect_async(host, port, keepalive=60)
@@ -151,7 +151,7 @@ Registra soltanto: riconnettersi è compito di `loop_forever`.
 
 ---
 
-## Fase 5: `on_message`, arriva un messaggio (righe 129–150)
+## Fase 5: `on_message`, arriva un messaggio (righe 129–155)
 
 Questa è la parte che lavora davvero.
 
@@ -187,12 +187,14 @@ Se avessimo un solo `except` che mette tutto in `rejected`, un nostro bug verreb
 
 **Perché catturare proprio tutto con `except Exception`?** In paho 2.x, un'eccezione che esce da una callback **ferma `loop_forever`**, e il listener muore. Un attaccante potrebbe allora spegnere il gateway con un solo messaggio costruito apposta: è un attacco di tipo DoS. Il `try` esterno garantisce che, qualunque cosa succeda con un messaggio, il loop continui con il successivo.
 
+**Perché `topic = msg.topic` è la prima riga dentro il `try`?** `msg.topic` non è un semplice campo: ogni volta che lo leggi, paho decodifica in UTF-8 i byte del topic, e con byte non validi solleva `UnicodeDecodeError`. Nella prima versione il topic si leggeva anche dentro l'`except` esterno, per scriverlo nel log: un errore dentro l'`except` sarebbe uscito dalla callback e avrebbe fermato il listener. Ora il topic si legge una volta sola, dentro il `try`, e l'`except` esterno non lo tocca. Mosquitto oggi rifiuta i topic non UTF-8, ma il listener non deve affidarsi al broker per non andare in crash.
+
 ### Il ramo REJECTED
 ```python
-rid = storage.save_rejected(topic=msg.topic, reason=Reason.MALFORMED,
+rid = storage.save_rejected(topic=topic, reason=Reason.MALFORMED,
                             raw=payload, received_at=received_at)
 log.info("REJECTED %s topic=%r id=%d (%s) raw=%r", ...,
-         msg.topic, rid, e, payload[:LOG_RAW_CHARS])
+         topic, rid, e, payload[:LOG_RAW_CHARS])
 ```
 - I messaggi rifiutati **si salvano, non si scartano**: servono come prova degli attacchi, per l'analisi e per le slide della demo.
 - **`%r` (repr) e troncamento a 120 caratteri.** Il topic e il payload li sceglie l'attaccante. Se il payload contenesse `\n13:20:00 INFO    ACCEPTED 'esp32-01' temp=-18.50 id=99`, stampandolo con `%s` comparirebbe nel log una **riga falsa**, identica a una vera: si chiama *log injection*. Con `%r` l'a capo viene mostrato come i due caratteri `\n` e tutto resta su una riga. Il troncamento impedisce che un payload enorme riempia il terminale.
@@ -204,7 +206,7 @@ mid = storage.save_measure(node=node, temp=temp, p=payload, received_at=received
 log.info("ACCEPTED %r temp=%.2f id=%d", node, temp, mid)
 ```
 - Anche `node` viene stampato con `%r`, per lo stesso motivo: lo decide chi manda il messaggio.
-- **Il commento alla riga 146 conta.** In v0 **non** controlliamo che il `node` del topic (`coldchain/esp32-01/...`) coincida con quello nel payload. Si potrebbe pubblicare su `coldchain/esp32-01/measure` un payload con `"node":"esp32-02"`. Il piano rimanda questo controllo alla v1, **dopo** la verifica della firma: un controllo sul topic senza firma non proverebbe niente, perché l'attaccante può scegliere liberamente sia il topic sia il payload.
+- **Il commento alla riga 150 conta.** In v0 **non** controlliamo che il `node` del topic (`coldchain/esp32-01/...`) coincida con quello nel payload. Si potrebbe pubblicare su `coldchain/esp32-01/measure` un payload con `"node":"esp32-02"`. Il piano rimanda questo controllo alla v1, **dopo** la verifica della firma: un controllo sul topic senza firma non proverebbe niente, perché l'attaccante può scegliere liberamente sia il topic sia il payload.
 
 ---
 
@@ -283,7 +285,7 @@ if not _is_number(temp) or not math.isfinite(temp):
 
 ---
 
-## Fase 7: la chiusura (righe 181–185)
+## Fase 7: la chiusura (righe 186–190)
 ```python
 except KeyboardInterrupt:
     log.info("interrotto dall'utente")

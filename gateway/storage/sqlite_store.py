@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS rejected (
 """
 
 
+def _row_id(cur: sqlite3.Cursor) -> int:
+    """Id della riga appena inserita. lastrowid è tipizzato int | None: dopo un
+    INSERT riuscito non è mai None, ma lo si controlla invece di restituire None
+    a chi si aspetta un int."""
+    if cur.lastrowid is None:
+        raise RuntimeError("INSERT senza lastrowid")
+    return cur.lastrowid
+
+
 class SqliteStore(Storage):
     """Storage su un file SQLite (oppure ":memory:" per i test)."""
 
@@ -64,7 +73,7 @@ class SqliteStore(Storage):
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (node, temp, ts, seq, p, sig, received_at),
             )
-        return cur.lastrowid
+        return _row_id(cur)
 
     def _insert_rejected(self, *, topic: str, reason: Reason, raw: bytes,
                          node: str | None, received_at: int) -> int:
@@ -74,7 +83,7 @@ class SqliteStore(Storage):
                 "VALUES (?, ?, ?, ?, ?)",
                 (topic, node, reason.value, raw, received_at),
             )
-        return cur.lastrowid
+        return _row_id(cur)
 
     def close(self) -> None:
         self.conn.close()
