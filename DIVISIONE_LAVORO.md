@@ -27,7 +27,7 @@ Ci sono due proposte. In entrambe ognuno lavora su **file diversi**, così le mo
 | **v1** | `keygen.py`, firma ECDSA sull'ESP32, `fdi_inject.py` | verifica della firma, tabella `rejected` |
 | **v2** | NTP, `nonce`, `seq` in NVS, `replay.py` | controllo di `ts` e `seq` sul gateway |
 | **v3** | `db_tamper.py`, nodi simulati in Python | `merkle.py`, contratto + test, `anchor.py`, `verify_proof.py` |
-| **v4** | TLS/ACL su Mosquitto, flash encryption | InfluxDB + Grafana (`influx_store.py`), allarme sui buchi di `seq` |
+| **v4** | autenticazione + ACL su Mosquitto, attacchi al broker | InfluxDB + Grafana (`influx_store.py`), allarme sui buchi di `seq` |
 
 ---
 
@@ -35,14 +35,14 @@ Ci sono due proposte. In entrambe ognuno lavora su **file diversi**, così le mo
 
 | | **Persona A: dispositivo, attacchi e contratto** | **Persona B: gateway, Merkle e infrastruttura** |
 |---|---|---|
-| **IoT Security** | firmware ESP32, script di attacco, flash/NVS encryption | nodi simulati in Python, TLS/ACL su Mosquitto |
+| **IoT Security** | firmware ESP32, script di attacco | nodi simulati in Python, autenticazione + ACL su Mosquitto |
 | **Sicurezza dei dati** | contratto `MeasurementAnchor.sol` + test Hardhat, `verify_proof.py` | verifica firma, freschezza, storage, `merkle.py`, `anchor.py` |
 | **Cartelle** | `firmware/`, `attacks/`, `tools/` (incluso `tools/verify_proof.py`), `blockchain/` | `gateway/`, `mosquitto.conf`, `docker-compose.yml` |
 | **v0** | sketch ESP32 (sensore + MQTT in chiaro) | listener MQTT + salvataggio su SQLite |
-| **v1** | `keygen.py`, firma ECDSA sull'ESP32, `fdi_inject.py` | verifica della firma, tabella `rejected`, nodi simulati che firmano |
+| **v1** | `tools/ca.py` (CA + certificati X.509 dei nodi + CRL), firma ECDSA sull'ESP32, `fdi_inject.py` | verifica di certificato (CA, scadenza, CRL, `CN`) e firma, tabella `rejected`, nodi simulati che firmano |
 | **v2** | NTP, `nonce`, `seq` in NVS, `replay.py` | controllo di `ts` e `seq` sul gateway, nodi simulati con `ts`/`seq` |
 | **v3** | contratto + test Hardhat, `verify_proof.py`, `db_tamper.py` | `merkle.py`, `anchor.py` (chiama il contratto di A) |
-| **v4** | flash/NVS encryption, attacco al broker senza credenziali | TLS/ACL su Mosquitto, InfluxDB + Grafana, allarme sui buchi di `seq` |
+| **v4** | flash/NVS encryption (facoltativa), attacchi al broker (senza credenziali, nodo che scrive sul topic di un altro, certificato revocato), firmware con credenziali del broker, certificati TLS dei client da `ca.py` se si fa mTLS | autenticazione (username/password o mTLS) + ACL su Mosquitto (obbligatorie), attacchi aggiornati per usare credenziali, InfluxDB + Grafana, allarme sui buchi di `seq` |
 
 **Red team / blue team:** A scrive gli attacchi (`fdi_inject.py`, `replay.py`, `db_tamper.py`, accesso al broker) contro le difese di B (gateway, Merkle, TLS/ACL). In demo si racconta bene, ed è un test più onesto: chi attacca non conosce già le scorciatoie della difesa.
 

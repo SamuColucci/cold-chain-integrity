@@ -5,42 +5,14 @@
 
 ---
 
-## 1. L'idea è adatta?
-
-**Sì.** Copre bene entrambi i corsi:
-
-| Corso | Cosa copre il progetto |
-|---|---|
-| **IoT Security** | dispositivi vincolati (ESP32), protocollo MQTT, gestione delle chiavi sul nodo, minacce sul canale (injection, replay), modello d'attaccante sulla rete locale |
-| **Sicurezza dei dati** | firme digitali (ECDSA P-256), integrità e autenticità, freschezza (nonce/timestamp), strutture autenticate (Merkle tree), ancoraggio immutabile (blockchain), verifica a posteriori |
-
-I due attacchi sono **concreti e facili da dimostrare** dal vivo (basta uno script Python sulla stessa rete), e ogni difesa corrisponde a un controllo preciso nel gateway. La parte Merkle/blockchain aggiunge la verifica a posteriori, cioè la capacità di dimostrare l'integrità di un dato anche mesi dopo.
-
-### Correzioni e aggiunte consigliate all'idea
-
-1. **Solo temperatura.** Il DS18B20 non misura l'umidità e non compriamo altri sensori: le misure contengono solo la temperatura, che per la catena del freddo è il dato rilevante.
-2. **Aggiungere un contatore di sequenza (`seq`) per nodo, oltre al nonce.**
-   - Contro il replay al gateway basta salvare `last_seq[node]` invece di tutti i nonce già visti.
-   - Rende rilevabili le **misure mancanti**: se `seq` salta da 41 a 45, mancano 4 misure. Questo protegge dall'**omissione** (vedi punto 4).
-3. **Firmare i byte esatti del payload.** Non conviene ricostruire il JSON lato gateway, perché ordine dei campi e formato dei float cambierebbero il risultato. Il gateway verifica la firma sui byte ricevuti e solo dopo fa il parsing.
-4. **Precisare cosa dimostra il Merkle proof.** La frase "anche se il gateway viene compromesso" vale solo in parte:
-   - ✅ Una misura **già ancorata** non si può più modificare né cancellare senza che la verifica fallisca.
-   - ✅ Un gateway compromesso **non può inventare** misure, perché non ha le chiavi private dei nodi.
-   - ❌ Un gateway compromesso **può scartare** misure prima di ancorarle (omissione). Questo caso si rileva con i buchi in `seq`.
-   - ❌ Se è compromesso il **nodo stesso** (chiave estratta dalla flash), le misure firmate false sono indistinguibili da quelle vere. È un limite da dichiarare nel threat model. Si può mitigare con flash encryption / NVS encryption dell'ESP32, che è un buon argomento per IoT Security.
-5. **Il nonce dell'ECDSA è critico.** Riusare il `k` della firma permette di ricavare la chiave privata (è il caso PS3). Usate la **firma deterministica RFC 6979** (`mbedtls_ecdsa_sign_det_ext`) oppure l'RNG hardware (`esp_random()`, con il Wi-Fi attivo). È un punto molto apprezzabile per Sicurezza dei dati.
-6. **Le firme ECDSA sono malleabili** (`s` → `n−s`): la firma non va usata come ID univoco della misura. Come ID si usa la coppia `(node_id, seq)`.
-7. **Possibile terzo scenario per la demo:** manomissione del database del gateway. Si modifica una temperatura con un `UPDATE` SQL e la verifica Merkle contro la root on-chain fallisce. Dimostra in pratica il punto 4.
-8. **Livello di trasporto (facoltativo ma consigliato):** oggi Mosquitto ha `allow_anonymous true`. Si possono aggiungere username/password o TLS con ACL per topic. È utile spiegare perché la firma end-to-end è comunque più forte del solo TLS: protegge anche se il broker è compromesso.
-
----
+## 1. L'idea 
 
 ## 2. Architettura
 
 ```
  ┌──────────────┐  MQTT (payload firmato)   ┌───────────┐       ┌────────────────────────────┐
  │ ESP32 + DS18B20│ ───────────────────────▶ │ Mosquitto │ ────▶ │ Gateway (Python)           │
- │ chiave privata │  coldchain/<node>/measure │  broker   │       │ 1. verifica firma ECDSA    │
+ │ chiave privata │  coldchain/<node>/measure │  broker   │       │ 1. cert X.509 + firma      │
  └──────────────┘                            └───────────┘       │ 2. controllo ts + seq      │
  ┌──────────────┐                                  ▲             │ 3. salva su SQLite         │
  │ Nodi simulati │ ───────────────────────────────┘             │ 4. batch → Merkle root     │
@@ -54,7 +26,7 @@ I due attacchi sono **concreti e facili da dimostrare** dal vivo (basta uno scri
                                                                └────────────────────────────┘
 ```
 
-Ci sono **due ESP32 con DS18B20** (`esp32-01`, `esp32-02`). Altri nodi si possono simulare in Python, ognuno con una propria coppia di chiavi. La pipeline non cambia.
+Ci sono **due ESP32 con DS18B20** (`esp32-01`, `esp32-02`). Altri nodi si possono simulare in Python, ognuno con una propria coppia di chiavi e un proprio certificato X.509. La pipeline non cambia.
 
 ---
 
@@ -67,6 +39,7 @@ Il formato si definisce **man mano**, insieme alle versioni della roadmap (sezio
 - **Serializzazione: JSON.** È leggibile con `mosquitto_sub`, semplice da produrre sull'ESP32 e da leggere in Python.
 - **Campo `v`** (versione del formato) in ogni messaggio, così il gateway sa quali campi aspettarsi mentre il progetto evolve.
 - **Algoritmo di firma:** ECDSA P-256 su SHA-256 del payload.
+- **Identità dei nodi:** certificati X.509 emessi da una CA del progetto (vedi 4.7). Il gateway si fida solo della CA.
 
 | Decisione | Versione | Scelta | Motivo |
 |---|---|---|---|
@@ -162,21 +135,21 @@ Messaggio v2 completo, come passa davvero sulla rete:
 ### 4.1 Firmware ESP32 (`firmware/sensor_node/`)
 - Si parte dagli sketch esistenti (`provaTemperatura` + `provarete`).
 - Librerie: `OneWire`, `DallasTemperature`, `PubSubClient`, **mbedTLS** (già incluso nel core ESP32) oppure `micro-ecc`.
-- Chiave privata in `secrets.h` (già nel `.gitignore`), generata dallo script `tools/keygen.py`.
+- Chiave privata in `secrets.h` (già nel `.gitignore`), generata da `tools/ca.py` insieme al certificato del nodo (vedi 4.7). Il firmware non legge certificati: tiene solo la chiave privata e firma.
 - Ciclo: lettura → costruzione payload → firma → publish → `seq++` → salvataggio in NVS.
 
 ### 4.2 Gateway (`gateway/`, Python)
 | Modulo | Compito |
 |---|---|
 | `listener.py` | iscrizione a `coldchain/+/measure` (paho-mqtt) |
-| `verify.py` | verifica ECDSA con la libreria `cryptography`, chiavi pubbliche lette da `keys/registry.json` |
+| `verify.py` | carica `pki/ca.crt`, i certificati dei nodi (`pki/certs/`) e la CRL; per ogni messaggio controlla il certificato del nodo (vedi 4.7) e poi la firma ECDSA con la libreria `cryptography` |
 | `freshness.py` | rifiuta se `abs(now − ts) > W` (es. 60 s) o `seq <= last_seq[node]`; controlla che il `node` nel topic sia lo stesso del payload |
 | `storage/` | salvataggio delle misure accettate e di quelle rifiutate (con il motivo, utile per la demo). SQLite all'inizio, InfluxDB in seguito: vedi 4.6 |
 | `merkle.py` | costruzione dell'albero e generazione/verifica delle proof (scritto da voi, è parte del contenuto didattico) |
 | `anchor.py` | ogni N misure o T minuti: calcolo della root → `anchor()` sul contratto (web3.py) |
 | `tools/verify_proof.py` | (fuori da `gateway/`) CLI/endpoint Flask: data una misura, ricostruisce la proof e la confronta con la root on-chain. Legge il DB solo tramite `Storage.get_measure()` / `get_batch_leaves()` |
 
-**Ordine dei controlli:** parsing → nodo noto → **firma** → coerenza topic/nodo → **timestamp** → **seq** → salvataggio. La firma va verificata *prima* di aggiornare `last_seq`, altrimenti un attaccante può far avanzare il contatore con messaggi falsi e bloccare il nodo legittimo.
+**Ordine dei controlli:** parsing → **certificato** del nodo (esiste, firmato dalla CA, non scaduto, non revocato, `CN` = node) → **firma** → coerenza topic/nodo → **timestamp** → **seq** → salvataggio. La firma va verificata *prima* di aggiornare `last_seq`, altrimenti un attaccante può far avanzare il contatore con messaggi falsi e bloccare il nodo legittimo.
 
 ### 4.3 Merkle tree
 - Foglia: `H(0x00 || p || sig)`. Nodo interno: `H(0x01 || sx || dx)`. I prefissi 0x00/0x01 servono come domain separation contro gli attacchi di second-preimage.
@@ -206,7 +179,7 @@ contract MeasurementAnchor {
 ### 4.5 Script di attacco (`attacks/`)
 | Script | Cosa fa | Risultato atteso |
 |---|---|---|
-| `fdi_inject.py` | pubblica `temp: +12.0` senza firma, con firma casuale o firmata con una chiave non registrata | `rejected: bad_signature` / `unknown_node` |
+| `fdi_inject.py` | pubblica `temp: +12.0` senza firma, con firma casuale, firmata con una chiave senza certificato, con un certificato non emesso dalla CA o con quello di un nodo revocato | `rejected: bad_signature` / `unknown_node` / `bad_cert` / `revoked_cert` |
 | `replay.py` | si iscrive al topic, registra i messaggi validi e li ritrasmette dopo X secondi | `rejected: stale_ts` / `seq_replay` |
 | `db_tamper.py` | modifica una temperatura direttamente nel DB (SQLite: `UPDATE`; InfluxDB: riscrive il punto con lo stesso timestamp) | `verify_proof.py` → **FAIL** contro la root on-chain |
 
@@ -254,19 +227,75 @@ Il backend si sceglie con una variabile d'ambiente (es. `STORAGE=sqlite` / `STOR
 
 > Prima di iniziare, controllate quale versione di InfluxDB è stata usata nel laboratorio. Con la 1.x si usa InfluxQL; con la 2.x/3.x si usano token e bucket. Cambiano l'immagine Docker e la libreria Python.
 
+### 4.7 Identità dei nodi: CA e certificati X.509
+
+**Idea.** Il gateway non tiene una lista di chiavi pubbliche di cui fidarsi a occhio: si fida di **una sola cosa, la CA del progetto**. Ogni nodo ha un certificato X.509 firmato dalla CA che dice "questa chiave pubblica appartiene a `esp32-01`". È il modello *certificate-based* della lezione 12 di IoT Security (X.509, CA, CRL).
+
+```
+            CA del progetto  (ca.key: offline, mai nella repo né sul gateway)
+             │ firma
+     ┌───────┴────────┬───────────────┐
+ esp32-01.crt     esp32-02.crt     sim-01.crt ...
+ CN=esp32-01      CN=esp32-02      CN=sim-01
+ chiave pub P-256 + scadenza + numero di serie
+```
+
+**`tools/ca.py` (Persona A)**
+
+| Comando | Cosa fa |
+|---|---|
+| `init` | crea la CA: `pki/ca.key` (privata) e `pki/ca.crt` (pubblico) |
+| `issue <node>` | genera la coppia P-256 del nodo e il suo certificato (`CN = node`, `keyUsage = digitalSignature`, scadenza es. 1 anno); scrive `pki/certs/<node>.crt`, `pki/keys/<node>.key` e stampa la chiave privata pronta da incollare in `secrets.h` |
+| `revoke <node>` | aggiunge il numero di serie del certificato alla CRL firmata dalla CA (`pki/crl.pem`) |
+
+Cosa va su git: `ca.crt`, `certs/*.crt` e `crl.pem` sono pubblici e si committano. `ca.key` e `keys/*.key` **no** (già esclusi da `*.key` nel `.gitignore`).
+
+**Gateway, `verify.py` (Persona B).** All'avvio carica `ca.crt`, i certificati in `pki/certs/` e la CRL. Per ogni messaggio, in quest'ordine:
+
+| # | Controllo | Se fallisce |
+|---|---|---|
+| 1 | esiste un certificato per il `node` del messaggio | `unknown_node` |
+| 2 | il certificato è firmato dalla CA (`verify_directly_issued_by`) e non è scaduto | `bad_cert` |
+| 3 | il numero di serie non è nella CRL | `revoked_cert` |
+| 4 | `CN` del certificato = node del payload = node del topic | `topic_mismatch` |
+| 5 | la firma ECDSA di `p` è valida con la chiave pubblica del certificato | `bad_signature` |
+
+I passi 1-3 si possono fare una volta all'avvio (e a ogni ricarica della CRL), non a ogni messaggio.
+
+**Firmware: non cambia.** Il certificato non viaggia nei messaggi (raddoppierebbe la dimensione e PubSubClient ha un buffer piccolo): il gateway lo ha già. L'ESP32 tiene solo la chiave privata e firma.
+
+**Nodi simulati:** `sim_node.py` legge la propria chiave da `pki/keys/<node>.key`.
+
+**Autenticazione e autorizzazione, riassunto**
+
+| | Messaggio (gateway) | Connessione (broker, v4, obbligatoria) |
+|---|---|---|
+| **Autenticazione** | certificato X.509 + firma ECDSA (v1), freschezza `ts`/`seq` (v2) | mTLS con certificati della stessa CA (oppure username/password) |
+| **Autorizzazione** | un nodo scrive solo a proprio nome: `CN` = node = topic | ACL per topic: `esp32-01` scrive solo su `coldchain/esp32-01/measure`, solo il gateway legge `coldchain/+/measure` |
+| **Audit** | ogni rifiuto in `rejected` con il motivo | log di Mosquitto |
+
+Sulla blockchain l'autorizzazione è il modifier `onlyGateway` di `anchor()` (4.4).
+
+**Autenticazione e autorizzazione sono entrambe requisiti del progetto**, su tutti e tre i livelli (gateway, broker, contratto). Quelle del broker si fanno con le funzioni già presenti in Mosquitto, senza codice: `allow_anonymous false`, `password_file` (username e password per nodo) e `acl_file` (permessi per topic).
+
+**mTLS in v4 (facoltativo, al posto di username/password).** Con la stessa CA si emettono anche certificati TLS per ESP32, gateway e Mosquitto: il broker accetta solo client con certificato valido, usa il `CN` come username per le ACL (`use_identity_as_username true`) e cifra il traffico. Per ogni nodo si usa una **seconda coppia di chiavi**, distinta da quella che firma i messaggi: una chiave, uno scopo. Costo: `WiFiClientSecure` sull'ESP32 (più RAM) e porta 8883.
+
+**Limiti da dichiarare.** La CRL è un file che il gateway rilegge: finché non è aggiornata, un nodo compromesso viene ancora accettato. Chi ruba `ca.key` può emettere certificati validi per nodi falsi: per questo la chiave della CA resta fuori dalla repo e dal gateway.
+
 ---
 
 ## 5. Roadmap incrementale
 
-Si parte da una base **volutamente insicura** e si aggiunge una difesa per volta. Ogni versione è funzionante e dimostrabile. Per ogni attacco conviene mostrare prima che **funziona** sulla versione precedente e poi che viene **bloccato** su quella nuova: è la parte più convincente della presentazione.
+Si parte da una base **volutamente insicura** e si aggiunge una difesa per volta. Il broker si chiude solo in v4, così in v0-v3 gli attacchi arrivano fino al gateway e si vede quale difesa li ferma. Ogni versione è funzionante e dimostrabile. Per ogni attacco conviene mostrare prima che **funziona** sulla versione precedente e poi che viene **bloccato** su quella nuova: è la parte più convincente della presentazione.
 
 | Versione | Cosa si aggiunge | Attacco che si dimostra |
 |---|---|---|
 | **v0: base** | ESP32 → MQTT (JSON in chiaro) → gateway Python → SQLite. Nessuna sicurezza. | FDI e replay **riescono** |
-| **v1: firma** | chiavi (`tools/keygen.py`), firma ECDSA sull'ESP32, verifica sul gateway, tabella `rejected` | FDI **bloccato**, replay ancora **riesce** |
+| **v1: firma** | CA e certificati X.509 dei nodi (`tools/ca.py`), firma ECDSA sull'ESP32, verifica di certificato e firma sul gateway, tabella `rejected` | FDI **bloccato**, replay ancora **riesce** |
 | **v2: freschezza** | `ts` (NTP), `nonce`, `seq` in NVS, controllo sul gateway | replay **bloccato** |
 | **v3: Merkle + blockchain** | `merkle.py`, contratto `MeasurementAnchor`, ancoraggio a batch, `verify_proof.py` | manomissione del DB **rilevata** |
-| **v4: hardening (facoltativo)** | autenticazione/TLS su Mosquitto, firma RFC 6979, allarme sui buchi di `seq`, flash encryption, InfluxDB + Grafana (sezione 4.6) | a scelta, in base al tempo |
+| **v4: accesso al broker (obbligatoria)** | autenticazione al broker (username/password per nodo, oppure mTLS con certificati della stessa CA) + ACL per topic, `allow_anonymous false` | connessione anonima **rifiutata**; un nodo che scrive sul topic di un altro **bloccato** dal broker |
+| **Extra (facoltativi)** | firma RFC 6979, allarme sui buchi di `seq`, flash/NVS encryption (irreversibile: solo su un ESP32 di prova), InfluxDB + Grafana (sezione 4.6) | a scelta, in base al tempo |
 
 Prima di v0: SSID e password Wi-Fi sono stati spostati da `provarete.ino` a `secrets.h` (modello in `secrets.h.example`). Restano però in chiaro nello storico di git (commit iniziale). Il piano operativo della v0 è in `PIANO_V0.md`. Le dipendenze Python (`cryptography`, `web3`) si aggiungono a `requirements.txt` quando servono.
 
@@ -276,12 +305,14 @@ Non serve rendere sicuro tutto. Quello che non si implementa va nelle slide come
 
 | Vulnerabilità | Impatto | Soluzione |
 |---|---|---|
-| MQTT senza TLS e `allow_anonymous true` | chiunque legge e pubblica sul broker | TLS + credenziali per nodo + ACL per topic |
-| Chiave privata in chiaro nella flash | chi ha l'ESP32 in mano estrae la chiave e firma misure false | flash encryption + NVS encryption + secure boot |
+| MQTT senza TLS (se in v4 si usa username/password e non mTLS) | chi intercetta la rete legge le temperature e le password del broker | mTLS con certificati della CA |
+| Chiave privata in chiaro nella flash | chi ha l'ESP32 in mano estrae la chiave e firma misure false | flash encryption + NVS encryption (facoltativo, tra gli Extra) + secure boot (fuori scope); se un nodo viene rubato, revoca del suo certificato con la CRL |
 | Gateway che scarta misure prima dell'ancoraggio | omissione di dati (es. nasconde un guasto) | allarme sui buchi di `seq`; il nodo pubblica anche un riepilogo firmato |
 | Dati non ancora ancorati | finestra in cui il DB può essere modificato senza traccia | batch più piccoli/frequenti |
 | NTP non autenticato | clock sbagliato → misure rifiutate (disponibilità, non integrità) | NTS, o uso del solo `seq` lato gateway |
 | Flooding di messaggi con firme false | il gateway spreca CPU nelle verifiche (DoS) | rate limiting per nodo/topic sul broker o sul gateway |
+| Chiave privata della CA rubata | si emettono certificati validi per nodi falsi | `ca.key` offline, fuori dalla repo e dal gateway (il gateway ha solo `ca.crt`) |
+| CRL non aggiornata | un nodo revocato viene accettato finché il gateway non rilegge la CRL | ricarica periodica della CRL; certificati con scadenza breve |
 | Manomissione fisica del sensore | misura vera ma fuorviante (sensore scaldato) | fuori scope: solo controlli di plausibilità |
 
 ---
@@ -289,6 +320,7 @@ Non serve rendere sicuro tutto. Quello che non si implementa va nelle slide come
 ## 6. Cosa mettere nella relazione
 
 - **Threat model:** attaccante sulla rete locale/broker (può leggere, iniettare, ritrasmettere); gateway o DB compromessi *dopo* l'ancoraggio. **Fuori scope:** manomissione fisica del sensore (es. scaldarlo) e estrazione della chiave dal nodo (salvo che facciate la parte facoltativa).
+- **Identità:** modello certificate-based con CA del progetto (X.509 + CRL) invece di un elenco di chiavi fidate; confronto con le architetture IdM isolated / centralised / federated.
 - **Tabella attacco → difesa → evidenza:** log dei rifiuti e screenshot.
 - **Misure:** tempo di firma sull'ESP32 (ms), tempo di verifica sul gateway, gas consumato per `anchor()`, confronto tra 1 transazione per misura e 1 per batch.
 - **Limiti:** omissione da parte del gateway (rilevata con `seq`, non impedita), latenza dell'ancoraggio (finestra in cui i dati non sono ancora protetti), dipendenza da NTP (un clock sbagliato causa rifiuti, quindi un problema di disponibilità, non di integrità).

@@ -142,4 +142,4 @@ python -c "import sqlite3; c=sqlite3.connect('gateway/coldchain.db'); [print(r) 
 - [x] Modello `firmware/sensor_node/secrets.h.example` con `NODE_ID`
 - [x] Cartelle `firmware/sensor_node/`, `gateway/storage/`, `attacks/`, `tools/`
 - [x] Rinominato `provaTeperatura` in `provaTemperatura`
-- [ ] Cambiare nome e password dell'hotspot (quelli vecchi restano nel commit `0b1ce4e`, lo storico non si riscrive) e aggiornare `provarete/secrets.h`. Sul dispositivo le credenziali in chiaro si risolvono in v4 con la NVS/flash encryption.
+- [ ] Cambiare nome e password dell'hotspot (quelli vecchi restano nel commit `0b1ce4e`, lo storico non si riscrive) e aggiornare `provarete/secrets.h`. Sul dispositivo le credenziali restano in chiaro nella flash: è una vulnerabilità nota da citare nelle slide (la flash/NVS encryption è un extra facoltativo).
